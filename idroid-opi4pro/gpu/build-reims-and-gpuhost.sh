@@ -31,6 +31,12 @@ bash scripts/gpu-sources.sh reims-vgpu metal2vulkan
 # 2. Cross-compile libreims_vgpu.so and reims-vgpu-compile for aarch64-unknown-linux-gnu
 RVG="$IDROID_REPO/work/src/reims-vgpu"
 cd "$RVG"
+# Upstream reims-vgpu-window/build.rs rejects headless SDL3 (without X11/Wayland/libdecor),
+# which is not used by our Linux gpu-host (display_out_linux_stub.hpp).
+if [ -f "$RVG/crates/reims-vgpu-window/build.rs" ]; then
+  sed -i 's/Ok("linux") => sdl_has_what_the_window_needs(),/Ok("linux") => Ok(()),/' \
+    "$RVG/crates/reims-vgpu-window/build.rs"
+fi
 rustup target add aarch64-unknown-linux-gnu
 
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
