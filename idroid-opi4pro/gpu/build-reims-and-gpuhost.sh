@@ -65,11 +65,14 @@ aarch64-linux-gnu-strip --strip-unneeded "$OUT_DIR/lib/libreims_vgpu.so"
 aarch64-linux-gnu-strip "$OUT_DIR/bin/reims-vgpu-compile"
 
 # 4. Compile Linux arm64 gpu-host using the non-Android DisplayOut stub
+# Copy gpu-host.cpp alongside stub display_out.hpp so quoted #include "display_out.hpp"
+# resolves to our Linux stub first, while all other headers come from $IDROID_REPO/gpu/host.
 cp "$SCRIPT_DIR/display_out_linux_stub.hpp" "$OUT_DIR/stub-inc/display_out.hpp"
-cp "$IDROID_REPO/gpu/host/gpu-host.cpp" "$IDROID_REPO/gpu/host/frame_hint.hpp" "$OUT_DIR/stub-inc/"
+cp "$IDROID_REPO/gpu/host/gpu-host.cpp" "$OUT_DIR/stub-inc/"
 
 aarch64-linux-gnu-g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -I "$OUT_DIR/stub-inc" \
+  -I "$IDROID_REPO/gpu/host" \
   -I "$OUT_DIR/include" \
   -I "$RVG/crates/reims-vgpu-graphics/include" \
   -I "$RVG/guest/kext/src" \
