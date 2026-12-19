@@ -1,0 +1,170 @@
+name: Build Orange Pi 4 Pro (aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      idroid_commit:
+        description: "Pinned tiann/iDroid 40-char commit SHA"
+        required: false
+        default: "e74136f4065b5eaa88d6437d71b150d7ffc94325"
+  push:
+    branches: ["main"]
+    paths:
+      - "idroid-opi4pro/**"
+      - ".github/workflows/build-opi4pro.yml"
+
+permissions:
+  contents: write
+
+env:
+  IDROID_COMMIT: ${{ github.event.inputs.idroid_commit || 'e74136f4065b5eaa88d6437d71b150d7ffc94325' }}
+
+jobs:
+  build-core-arm64:
+    name: Build ikernel, fwprep & hdmi-panel (native arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git patch curl ca-certificates build-essential cmake ninja-build \
+            zlib1g-dev libsdl2-dev file
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.0"
+
+      - name: Fetch pinned tiann/iDroid & apply Orange Pi 4 Pro A733 patch
+        run: |
+          mkdir -p "$RUNNER_TEMP/idroid-src"
+          git -C "$RUNNER_TEMP/idroid-src" init -q
+          git -C "$RUNNER_TEMP/idroid-src" remote add origin https://github.com/tiann/iDroid.git
+          git -C "$RUNNER_TEMP/idroid-src" fetch --depth 1 origin "$IDROID_COMMIT"
+          git -C "$RUNNER_TEMP/idroid-src" checkout -q FETCH_HEAD
+          git -C "$RUNNER_TEMP/idroid-src" apply --check "$GITHUB_WORKSPACE/idroid-opi4pro/patches/idroid-opi4pro-a733-macos27.patch"
+          git -C "$RUNNER_TEMP/idroid-src" apply "$GITHUB_WORKSPACE/idroid-opi4pro/patches/idroid-opi4pro-a733-macos27.patch"
+
+      - name: Build ikernel (static aarch64)
+        run: |
+          mkdir -p out-core/bin
+          cmake -S "$RUNNER_TEMP/idroid-src" -B "$RUNNER_TEMP/ikernel-build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          ninja -C "$RUNNER_TEMP/ikernel-build" ikernel
+          install -m 755 "$RUNNER_TEMP/ikernel-build/ikernel" out-core/bin/ikernel
+          strip out-core/bin/ikernel
+
+      - name: Build fwprep (aarch64)
+        run: |
+          cd "$RUNNER_TEMP/idroid-src/tools/fwprep"
+          CGO_ENABLED=1 ./with-apfs.sh build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/out-core/bin/fwprep" .
+          chmod 755 "$GITHUB_WORKSPACE/out-core/bin/fwprep"
+
+      - name: Build hdmi-panel (aarch64)
+        run: |
+          gcc -O2 -Wall idroid-opi4pro/hdmi-panel.c -o out-core/bin/hdmi-panel $(sdl2-config --cflags --libs) -lpthread
+          strip out-core/bin/hdmi-panel
+
+      - name: Verify built ARM64 core binaries
+        run: |
+          ls -lh out-core/bin/
+          file out-core/bin/ikernel out-core/bin/fwprep out-core/bin/hdmi-panel
+
+      - name: Upload core binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opi4pro-core-arm64
+          path: out-core/bin/
+
+  build-gpu-arm64:
+    name: Cross-compile reims-vgpu & gpu-host (aarch64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install cross-compilation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git patch curl ca-certificates build-essential cmake pkg-config \
+            python3 gcc-aarch64-linux-gnu g++-aarch64-linux-gnu file
+
+      - name: Setup Rust stable + aarch64 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Fetch pinned tiann/iDroid
+        run: |
+          mkdir -p "$RUNNER_TEMP/idroid-src"
+          git -C "$RUNNER_TEMP/idroid-src" init -q
+          git -C "$RUNNER_TEMP/idroid-src" remote add origin https://github.com/tiann/iDroid.git
+          git -C "$RUNNER_TEMP/idroid-src" fetch --depth 1 origin "$IDROID_COMMIT"
+          git -C "$RUNNER_TEMP/idroid-src" checkout -q FETCH_HEAD
+
+      - name: Build reims-vgpu & gpu-host
+        run: |
+          cd idroid-opi4pro/gpu
+          IDROID_REPO="$RUNNER_TEMP/idroid-src" OUT_DIR="$GITHUB_WORKSPACE/out-gpu" ./build-reims-and-gpuhost.sh
+
+      - name: Verify built ARM64 GPU binaries
+        run: |
+          ls -lh out-gpu/bin/ out-gpu/lib/
+          file out-gpu/bin/gpu-host out-gpu/bin/reims-vgpu-compile out-gpu/lib/libreims_vgpu.so
+
+      - name: Upload GPU binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opi4pro-gpu-arm64
+          path: |
+            out-gpu/bin/
+            out-gpu/lib/
+
+  package:
+    name: Package Orange Pi 4 Pro release tarball
+    needs: [build-core-arm64, build-gpu-arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download core binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: opi4pro-core-arm64
+          path: pkg/bin
+
+      - name: Download GPU binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: opi4pro-gpu-arm64
+          path: pkg/gpu
+
+      - name: Assemble bundle & checksums
+        run: |
+          chmod +x pkg/bin/* pkg/gpu/bin/*
+          mkdir -p pkg/scripts/systemd
+          cp idroid-opi4pro/start-macos.sh idroid-opi4pro/configure-macos-root.sh \
+             idroid-opi4pro/mac-web-panel.py idroid-opi4pro/gpu/check-pvr-vulkan.sh \
+             pkg/scripts/
+          cp idroid-opi4pro/systemd/*.service pkg/scripts/systemd/
+          chmod +x pkg/scripts/*.sh pkg/scripts/mac-web-panel.py
+          (cd pkg && find . -type f | sort | xargs sha256sum > SHA256SUMS.txt)
+          tar -C pkg -czf macos-opi4pro-aarch64.tar.gz .
+          ls -lh macos-opi4pro-aarch64.tar.gz
+
+      - name: Upload combined bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-opi4pro-aarch64
+          path: macos-opi4pro-aarch64.tar.gz
+
+      - name: Publish GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: macos-opi4pro-aarch64.tar.gz
