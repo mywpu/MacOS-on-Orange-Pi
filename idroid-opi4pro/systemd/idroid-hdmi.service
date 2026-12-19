@@ -1,0 +1,14 @@
+[Unit]
+Description=macOS 27.2.1 Direct HDMI Fullscreen Viewer on Orange Pi 4 Pro (SDL2 KMS/DRM)
+After=idroid-macos.service
+Wants=idroid-macos.service
+
+[Service]
+Type=simple
+Environment=SDL_VIDEODRIVER=kmsdrm
+ExecStart=/opt/idroid/hdmi-panel 27042
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

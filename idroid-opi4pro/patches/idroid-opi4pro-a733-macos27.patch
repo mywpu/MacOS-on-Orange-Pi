@@ -1,0 +1,29 @@
+diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
+index b2d79c1..4d6e8f2 100644
+--- a/kernel/isa_compat.cpp
++++ b/kernel/isa_compat.cpp
+@@ -349,9 +349,23 @@ bool emulate(ucontext_t* uc) {
+     g_cntpct.store(true, std::memory_order_relaxed);
+     if (rewrite_page(m.pc)) return true;
+   }
++  if (insn == 0xd50330ffu ||                  // SB (Speculation Barrier)
++      (insn & 0xfffff0ffu) == 0xd503405fu ||  // MSR DIT, #imm (op1=3, op2=2)
++      op == 0xd51b42a0u) {                    // MSR DIT, xN
++    m.pc += 4;
++    return true;
++  }
++  if (op == 0xd53b42a0u) {  // MRS xN, DIT
++    const unsigned rt = insn & 31;
++    if (rt != 31) m.regs[rt] = 0;
++    m.pc += 4;
++    return true;
++  }
+   if (op == 0xd53be000u ||  // mrs xN, CNTFRQ_EL0
+       op == 0xd53be020u ||  // mrs xN, CNTPCT_EL0
+-      op == 0xd53be040u) {  // mrs xN, CNTVCT_EL0
++      op == 0xd53be040u ||  // mrs xN, CNTVCT_EL0
++      op == 0xd53be0a0u ||  // mrs xN, CNTPCTSS_EL0
++      op == 0xd53be0c0u) {  // mrs xN, CNTVCTSS_EL0
+     const unsigned rt = insn & 31;
+     if (rt != 31) m.regs[rt] = op == 0xd53be000u ? host_frequency() : host_counter();
+     m.pc += 4;

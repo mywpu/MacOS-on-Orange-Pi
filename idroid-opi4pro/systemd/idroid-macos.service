@@ -1,0 +1,13 @@
+[Unit]
+Description=macOS 27.2.1 on Orange Pi 4 Pro (iDroid ikernel + reims-vgpu + web panel)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+ExecStart=/opt/idroid/start-macos.sh
+RemainAfterExit=yes
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target
