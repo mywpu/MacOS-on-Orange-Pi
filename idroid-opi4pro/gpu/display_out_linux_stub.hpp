@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "display_link.h"
 #include "gpu_link.h"
 
 // Non-Android Linux stub for iDroid/gpu/host/display_out.hpp.
